@@ -35,7 +35,6 @@ opt=nc
 nme="uzpexec"
 cpy='(c) github/''robang74.'$nme' v[^ ]* '
 
-
 ################################################################################
 UZPAYLOAD="
 H4sIAAAAAAAAA6t39XFjZGRkgAEmBmYGEM+vgYVDjwEBTBgUgOJwdUBZEP4PEhBgYGBngNARnc96c9pY
@@ -48,26 +47,36 @@ L2Fufs0Z3Plw5gZuoN9ZIrIYo3euBcpmqUYBdQG1aCRrKqRnlmSUJukX5Scl5qWbm+iXVhWkVqQmK5QZ
 6Fla6BkrcOknZebpVxWXpCQnljDop1dlFkDjTDclmUG/oCg/Wb84NSdNH6gLKAgA3H9YPwACAAA=
 " # END_OF_UZPAYLOAD ###########################################################
 
-b64=$(command -v base64)
+for b64 in base64 basenc openssl python3 python ""; do
+  command -v "$b64" | grep -q . && break
+done
+case "$b64" in
+  base64)  true ;;
+  basenc)  b64="$b64 --base64" ;;
+  openssl) b64="$b64 enc -base64" ;;
+  python*) b64="$b64 -m base64" ;;
+  *) ext=1 ;;
+esac
+
 zct=$(command -v zcat | head -n1)
 gzc=$(command -v ${UZCMD:-} pigz zopfli gzip zstd | head -n1)
 
-grp() { strings | command grep --color=none "$@"; }
-get_copy() { grp -E "robang74|$nme" | tr '\n' ' ' | grp "$cpy"; }
+str() { command tr '\n' ' ' |\
+        command grep --color=none -aoE '[[:print:]]{4,}'; }
+grp() { command grep --color=none "$@"; }
+get_copy() { str | grp -E "robang74|$nme" | str | grp "$cpy"; }
 
 st_script() {
-  echo "Script mode status: '$(cat $dst |\
-    grp -e "bin/.*sh")'" >&2
+  echo "Script mode status: '$(cat $dst | grp -e "bin/.*sh")'" >&2
 }
 gt_plline() {
-  grep --color=none -n "UZ""PAYLOAD" "$1" |\
-    head -n$2 | tail -n1 | cut -d: -f1
+  grp -n "UZ""PAYLOAD" "$1" | head -n$2 | tail -n1 | cut -d: -f1
 }
-gt_plbody() { dd if="${1:-$bin}" count=1 status=none; }
-dd_zcarry() { dd if="${1:-$bin}"  skip=1 status=none; }
+gt_plbody() { ( dd if="${1:-$bin}" count=1 2>&- ); }
+dd_zcarry() { ( dd if="${1:-$bin}"  skip=1 2>&- ); }
 dd_gtcopy() { gt_plbody ${1:-$bin} | get_copy ; }
-dd_gtpack() { dd_gtcopy ${1:-$bin} | grep -q .; }
-dd_gtuzip() { dd_zcarry ${1:-$bin} | $gzc -dc; }
+dd_gtpack() { dd_gtcopy ${1:-$bin} | grp -q . ; }
+dd_gtuzip() { dd_zcarry ${1:-$bin} | $gzc -dc ; }
 
 # ==============================================================================
 # SHELL SCRIPT COMMANDS EXECUTION -- ABOVE ONLY DEFINITIONS
@@ -109,9 +118,9 @@ if [ ${upd:-0} -ne 0 -a -r "$bin" ]; then
 else
     emb=1
    _gt_plbody() { echo "$UZPAYLOAD" | $b64 -d | $zct; }
-    prt_versn() { echo; _gt_plbody  | strings | grep -e "$cpy"; }
+    prt_versn() { echo; _gt_plbody  | str | grp -e "$cpy"; }
 fi
-if prt_versn |  grep -qe " v0\.8[0-9] "; then
+if prt_versn | grp -qe " v0\.8[0-9] "; then
     do_script() { sed -e 's,\x00\(bin/sh\),/\1,' -i "$dst"; }
     no_script() { sed -e 's,/\(bin/sh\),\x00\1,' -i "$dst"; }
     old=1
@@ -144,13 +153,13 @@ case "${1:-}" in
 esac
 
 # The standard gzip hasn't -11 but pigz
-echo "$gzc$lvl"  | grep -q "gzip-1[0-9]" && lvl="-9"
+echo "$gzc$lvl"  | grp -q "gzip-1[0-9]" && lvl="-9"
 # zopli doesn't support nor need '-n'
-echo "$gzc-$opt" | grep -q "zopfli-nc" && opt="c"
+echo "$gzc-$opt" | grp -q "zopfli-nc" && opt="c"
 # pigz hasn't -10 or -12+ use -11
-echo "$gzc$lvl"  | grep -q "pigz-1[0,2-9]" && lvl="-11"
+echo "$gzc$lvl"  | grp -q "pigz-1[0,2-9]" && lvl="-11"
 # pigz allows -m to not store the date
-echo "$gzc-$opt" | grep -q "pigz-nc" && opt="nmc"
+echo "$gzc-$opt" | grp -q "pigz-nc" && opt="nmc"
 
 while [ $ext -eq 0 ]; do
     if [ $upd -eq 0 ]; then
@@ -179,7 +188,7 @@ while [ $ext -eq 0 ]; do
         hf1=$(cat "$0" | head -n  $srt)
         end=$((end-1))
         hf2=$(tac "$0" | head -n -$end | tac)
-        pld=$($gzc -$opt $bin | $b64 -w 80)
+        pld=$($gzc -$opt $bin | $b64)
         printf "%s\n%s\n%s\n" "$hf1" "$pld" "$hf2" >"$0".tmp
         trap "mv -f '$0'.tmp '$0'" EXIT
         echo "Successfully updated: $bin --> $0"
@@ -218,7 +227,7 @@ while [ $ext -eq 0 ]; do
     # Safety check about the destination filename to avoid argv[0] underflow
     if [ $old -eq 1 ]; then
         bdst=$(basename "$dst")
-        if ! printf "%s" "$bdst" | grep -qe ".\{5\}$"; then
+        if ! printf "%s" "$bdst" | grp -qe ".\{5\}$"; then
             echo "WARNING: destination filename '$bdst' too short, min 7" >&2
         fi
     fi
@@ -262,12 +271,10 @@ while [ $ext -eq 0 ]; do
     fi
     { _l2_cmd "$src" >> "$dst"; } ||
     {
-        echo "KO"
-        echo
-        echo "ERROR: conversion failed."
+        printf "KO\n\nERROR: conversion failed.\n"
         ret=1; break
     } >&2
-    { echo "OK"; echo; } >&2
+    { printf "OK\n\n"; } >&2
     if [ "$rpl" -ne 0 ]; then
         val="identical"
         diff "$src" "$dst" >/dev/null || val="different"
