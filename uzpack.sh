@@ -8,6 +8,7 @@
 #   executable package using uzpexec as the micro-stub loader.
 #
 ################################################################################
+( set -o pipefail 2>&- ) && set -o pipefail
 
 # ------------------------------------------------------------------------------
 #if [ ${BASHPID:-0} -eq 0 ] && [ -t 0 -o -c /dev/tty ]; then exec < /dev/tty; fi
@@ -47,24 +48,24 @@ L2Fufs0Z3Plw5gZuoN9ZIrIYo3euBcpmqUYBdQG1aCRrKqRnlmSUJukX5Scl5qWbm+iXVhWkVqQmK5QZ
 6Fla6BkrcOknZebpVxWXpCQnljDop1dlFkDjTDclmUG/oCg/Wb84NSdNH6gLKAgA3H9YPwACAAA=
 " # END_OF_UZPAYLOAD ###########################################################
 
-for b64 in base64 basenc openssl python3 python ""; do
-  command -v "$b64" | grep -q . && break
-done
-case "$b64" in
+grp() { LC_ALL=C command grep --color=none "$@"; }
+cmdv() { for c in "$@" ""; do command -v "$c" |\
+         head -n1 | grp . && break; done; }
+
+b64=$(cmdv base64 basenc openssl python3 python)
+case $(basename "$b64") in
   base64)  true ;;
   basenc)  b64="$b64 --base64" ;;
   openssl) b64="$b64 enc -base64" ;;
   python*) b64="$b64 -m base64" ;;
-  *) ext=1 ;;
+  *) ext=1; ret=1 ;;
 esac
 
-zct=$(command -v zcat | head -n1)
-gzc=$(command -v ${UZCMD:-} pigz zopfli gzip zstd | head -n1)
+gzc=$(cmdv ${UZCMD:-} pigz gzip ptgz)
+zct=$(cmdv zcat || echo "$gzc -dc")
 
-str() { command tr '\n' ' ' |\
-        command grep --color=none -aoE '[[:print:]]{4,}'; }
-grp() { command grep --color=none "$@"; }
-get_copy() { str | grp -E "robang74|$nme" | str | grp "$cpy"; }
+str() { tr '\n' ' ' | grp -aoE '[[:print:]]{4,}'; }
+get_copy() { str | grp -E "robang74|$nme" | grp "$cpy"; }
 
 st_script() {
   echo "Script mode status: '$(cat $dst | grp -e "bin/.*sh")'" >&2
@@ -72,8 +73,8 @@ st_script() {
 gt_plline() {
   grp -n "UZ""PAYLOAD" "$1" | head -n$2 | tail -n1 | cut -d: -f1
 }
-gt_plbody() { ( dd if="${1:-$bin}" count=1 2>&- ); }
-dd_zcarry() { ( dd if="${1:-$bin}"  skip=1 2>&- ); }
+gt_plbody() { ( command dd if="${1:-$bin}" count=1 2>&- ); }
+dd_zcarry() { ( command dd if="${1:-$bin}"  skip=1 2>&- ); }
 dd_gtcopy() { gt_plbody ${1:-$bin} | get_copy ; }
 dd_gtpack() { dd_gtcopy ${1:-$bin} | grp -q . ; }
 dd_gtuzip() { dd_zcarry ${1:-$bin} | $gzc -dc ; }
@@ -100,14 +101,14 @@ case "${1:-}" in
   -u|--update)
       msg="option '-u' updates the script payload"
       printf "\nWARNING: %s\n" "$msg" >&2
-      gzc=$(command -v pigz zopfli gzip | head -n1)
+      gzc=$(cmdv pigz zopfli gzip)
       shift
       lvl=-9
       upd=1
       ;;
 esac
 
-bin=$(command -v $nme || echo ./$nme)
+bin=$(cmdv $nme || echo ./$nme)
 if [ ! -r "$bin" ]; then
     d=$(dirname "$0")
     bin="${d:-.}/$nme"
@@ -121,8 +122,8 @@ else
     prt_versn() { echo; _gt_plbody  | str | grp -e "$cpy"; }
 fi
 if prt_versn | grp -qe " v0\.8[0-9] "; then
-    do_script() { sed -e 's,\x00\(bin/sh\),/\1,' -i "$dst"; }
-    no_script() { sed -e 's,/\(bin/sh\),\x00\1,' -i "$dst"; }
+    do_script() { command sed -e 's,\x00\(bin/sh\),/\1,' -i "$dst"; }
+    no_script() { command sed -e 's,/\(bin/sh\),\x00\1,' -i "$dst"; }
     old=1
 else
     do_script() { true; }
@@ -174,7 +175,7 @@ while [ $ext -eq 0 ]; do
         ret=1; break
     fi
     printf "Notice: using '%s -%s' compression level" "$(basename "$gzc")" $opt >&2
-    printf "set to '$lvl' (default: '${GZIPLVL:-}')\n"  >&2
+    printf " set to '$lvl' (default: '${GZIPLVL:-}')\n"  >&2
 
     if [ $upd -ne 0 ]; then
         test -r "${1:-}" && bin="$1"
@@ -188,7 +189,8 @@ while [ $ext -eq 0 ]; do
         hf1=$(cat "$0" | head -n  $srt)
         end=$((end-1))
         hf2=$(tac "$0" | head -n -$end | tac)
-        pld=$($gzc -$opt $bin | $b64)
+        pld=$($gzc -$opt $bin | $b64) || { ret=1; break; }
+        command cp -fp "$0" "$0".tmp # preserve perms force
         printf "%s\n%s\n%s\n" "$hf1" "$pld" "$hf2" >"$0".tmp
         trap "mv -f '$0'.tmp '$0'" EXIT
         echo "Successfully updated: $bin --> $0"
@@ -222,7 +224,7 @@ while [ $ext -eq 0 ]; do
         test "$shb" = '#!' && spt=1
     fi
 
-    dst="${2:-$(basename $src).uzp}"
+    dst=${2:-$(basename "$src").uzp}
 
     # Safety check about the destination filename to avoid argv[0] underflow
     if [ $old -eq 1 ]; then
